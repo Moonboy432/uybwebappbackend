@@ -59,7 +59,7 @@ router.put("/:id", protect, upload.single("avatar"), async (req, res) => {
       paid: Number(req.body.paid) || 0,
       cleanSheets: Number(req.body.cleanSheets) || 0,
       playerOfTheWeek: Number(req.body.playerOfTheWeek) || 0,
-      position: req.body.position || "",
+      position: req.body.position !== undefined ? req.body.position : undefined,
     };
 
     if (req.file) {

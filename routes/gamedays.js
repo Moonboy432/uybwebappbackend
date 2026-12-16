@@ -750,7 +750,7 @@ router.get("/public/active", async (req, res) => {
       .lean();
 
     if (!gameDay) {
-      return res.status(404).json({
+      return res.status(204).json({
         message: "There is no active game day.",
       });
     }
