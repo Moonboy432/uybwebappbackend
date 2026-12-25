@@ -5,6 +5,8 @@ const jwt = require("jsonwebtoken");
 const nodemailer = require("nodemailer");
 const User = require("../models/User");
 const Player = require("../models/Player");
+const LoginHistory = require("../models/LoginHistory");
+const authMiddleware = require("../middleware/auth")
 
 // ─────────────────────────────────────────────
 // NODEMAILER SETUP
@@ -56,17 +58,23 @@ router.post("/signup", async (req, res) => {
 // ─────────────────────────────────────────────
 // LOGIN — blocks pending and rejected users
 // ─────────────────────────────────────────────
+
 router.post("/login", async (req, res) => {
   try {
     const { email, password } = req.body;
 
     if (!email || !password) {
-      return res.status(400).json({ message: "Email and password required" });
+      return res.status(400).json({
+        message: "Email and password required",
+      });
     }
 
     const user = await User.findOne({ email });
+
     if (!user) {
-      return res.status(400).json({ message: "Invalid credentials" });
+      return res.status(400).json({
+        message: "Invalid credentials",
+      });
     }
 
     if (user.role !== "admin" && user.status === "pending") {
@@ -82,28 +90,58 @@ router.post("/login", async (req, res) => {
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
+
     if (!isMatch) {
-      return res.status(400).json({ message: "Invalid credentials" });
+      return res.status(400).json({
+        message: "Invalid credentials",
+      });
     }
 
     if (!process.env.JWT_SECRET) {
-      return res.status(500).json({ message: "JWT_SECRET not set on server" });
+      return res.status(500).json({
+        message: "JWT_SECRET not set on server",
+      });
     }
 
     const token = jwt.sign(
-      { id: user._id, role: user.role, name: user.name },
+      {
+        id: user._id,
+        role: user.role,
+        name: user.name,
+      },
       process.env.JWT_SECRET,
       { expiresIn: "7d" },
     );
 
-    return res.json({ token, role: user.role, name: user.name });
+    // Record successful player logins only.
+    // A logging failure should not prevent a valid login.
+    if (user.role === "player") {
+      try {
+        await LoginHistory.create({
+          userId: user._id,
+          playerName: user.name,
+          loginAt: new Date(),
+        });
+      } catch (logError) {
+        console.error("LOGIN HISTORY ERROR:", logError);
+      }
+    }
+
+    return res.json({
+      token,
+      role: user.role,
+      name: user.name,
+    });
   } catch (err) {
     console.error("LOGIN ERROR:", err);
-    return res
-      .status(500)
-      .json({ message: "Login failed", error: err.message });
+
+    return res.status(500).json({
+      message: "Login failed",
+      error: err.message,
+    });
   }
 });
+
 
 // ─────────────────────────────────────────────
 // GET PENDING SIGNUPS — admin only
@@ -323,5 +361,32 @@ router.post("/reset-password", async (req, res) => {
       .json({ message: "Password reset failed.", error: err.message });
   }
 });
+
+
+// GET /login-history - Admin only
+router.get("/login-history", authMiddleware, async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({
+        message: "Access denied. Admins only.",
+      });
+    }
+
+    const logs = await LoginHistory.find()
+      .sort({ loginAt: -1 })
+      .limit(500)
+      .lean();
+
+    return res.json(logs);
+
+  } catch (err) {
+    console.error("LOGIN HISTORY FETCH ERROR:", err);
+
+    return res.status(500).json({
+      message: "Unable to retrieve login history",
+    });
+  }
+});
+
 
 module.exports = router;
