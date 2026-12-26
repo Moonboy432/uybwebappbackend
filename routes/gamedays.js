@@ -157,19 +157,22 @@ function allocateEligiblePlayers(players) {
     // use any team with space rather than unnecessarily
     // leaving the player unassigned.
     const candidates =
-      safeCandidates.length > 0
-        ? safeCandidates
-        : availableTeams;
+      safeCandidates.length > 0 ? safeCandidates : availableTeams;
+
+    // Randomize team order so equally suitable teams
+    // don't always favour Green, Blue, Yellow, or Red.
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
 
     candidates.sort((teamA, teamB) => {
       const missingA = missingCorePositions(players, teamA);
       const missingB = missingCorePositions(players, teamB);
 
-      const needsA =
-        isCorePosition && missingA.includes(position) ? 1 : 0;
+      const needsA = isCorePosition && missingA.includes(position) ? 1 : 0;
 
-      const needsB =
-        isCorePosition && missingB.includes(position) ? 1 : 0;
+      const needsB = isCorePosition && missingB.includes(position) ? 1 : 0;
 
       // First, prioritize teams that need this position.
       if (needsA !== needsB) {
@@ -196,8 +199,8 @@ function allocateEligiblePlayers(players) {
         return countA - countB;
       }
 
-      // Use a consistent tie-breaker.
-      return TEAM_NAMES.indexOf(teamA) - TEAM_NAMES.indexOf(teamB);
+      // Randomized order decides between equally suitable teams.
+      return 0;
     });
 
     // Assign the player to the best available team.
