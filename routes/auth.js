@@ -7,6 +7,7 @@ const User = require("../models/User");
 const Player = require("../models/Player");
 const LoginHistory = require("../models/LoginHistory");
 const authMiddleware = require("../middleware/auth")
+const adminMiddleware = require("../middleware/admin");
 
 // ─────────────────────────────────────────────
 // NODEMAILER SETUP
@@ -146,7 +147,7 @@ router.post("/login", async (req, res) => {
 // ─────────────────────────────────────────────
 // GET PENDING SIGNUPS — admin only
 // ─────────────────────────────────────────────
-router.get("/pending", async (req, res) => {
+router.get("/pending", authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const pending = await User.find({ status: "pending" }).select("-password");
     return res.status(200).json(pending);
@@ -160,91 +161,128 @@ router.get("/pending", async (req, res) => {
 // ─────────────────────────────────────────────
 // APPROVE SIGNUP — creates player, marks approved
 // ─────────────────────────────────────────────
-router.post("/approve/:userId", async (req, res) => {
-  try {
-    const user = await User.findById(req.params.userId);
-    if (!user) return res.status(404).json({ message: "User not found" });
 
-    user.status = "approved";
-    await user.save();
+router.post(
+  "/approve/:userId",
+  authMiddleware,
+  adminMiddleware,
+  async (req, res) => {
+    try {
+      const user = await User.findById(req.params.userId);
 
-    const existingPlayer = await Player.findOne({ name: user.name });
-    if (existingPlayer) {
-      existingPlayer.userId = user._id;
-      await existingPlayer.save();
-    } else {
-      await Player.create({
-        name: user.name,
-        position: user.position,
-        goals: 0,
-        assists: 0,
-        played: 0,
-        paid: 0,
-        yellowCards: 0,
-        redCards: 0,
-        userId: user._id,
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      user.status = "approved";
+      await user.save();
+
+      const existingPlayer = await Player.findOne({ name: user.name });
+
+      if (existingPlayer) {
+        existingPlayer.userId = user._id;
+        await existingPlayer.save();
+      } else {
+        await Player.create({
+          name: user.name,
+          position: user.position,
+          goals: 0,
+          assists: 0,
+          played: 0,
+          paid: 0,
+          yellowCards: 0,
+          redCards: 0,
+          userId: user._id,
+        });
+      }
+
+      // Respond immediately — don't block on email
+      res.status(200).json({
+        message: "User approved successfully.",
+      });
+
+      // Send approval email asynchronously
+      transporter
+        .sendMail({
+          from: `"UYBFC App" <${process.env.EMAIL_USER}>`,
+          to: user.email,
+          subject: "You're in the squad! ✅",
+          html: `
+            <div style="font-family: sans-serif; max-width: 480px; margin: auto;">
+              <h2 style="color: #3b82f6;">Welcome to UYBFC, ${user.name}!</h2>
+              <p>Your signup has been <strong>approved</strong> by the admin.</p>
+              <p>You can now log in to the app and access your player dashboard.</p>
+            </div>
+          `,
+        })
+        .catch((err) => console.error("APPROVE EMAIL ERROR:", err));
+
+    } catch (err) {
+      console.error("APPROVE ERROR:", err);
+
+      return res.status(500).json({
+        message: "Approval failed",
+        error: err.message,
       });
     }
-
-    // Respond immediately — don't block on email
-    res.status(200).json({ message: "User approved successfully." });
-
-    // Fire-and-forget: send email after responding, log if it fails
-    transporter
-      .sendMail({
-        from: `"UYBFC App" <${process.env.EMAIL_USER}>`,
-        to: user.email,
-        subject: "You're in the squad! ✅",
-        html: `
-          <div style="font-family: sans-serif; max-width: 480px; margin: auto;">
-            <h2 style="color: #3b82f6;">Welcome to UYBFC, ${user.name}!</h2>
-            <p>Your signup has been <strong>approved</strong> by the admin.</p>
-            <p>You can now log in to the app and access your player dashboard.</p>
-          </div>
-        `,
-      })
-      .catch((err) => console.error("APPROVE EMAIL ERROR:", err));
-  } catch (err) {
-    console.error("APPROVE ERROR:", err);
-    return res
-      .status(500)
-      .json({ message: "Approval failed", error: err.message });
   }
-});
+);
+
+
+     
 
 // ─────────────────────────────────────────────
 // REJECT SIGNUP — marks rejected, notifies user
 // ─────────────────────────────────────────────
-router.post("/reject/:userId", async (req, res) => {
-  try {
-    const user = await User.findById(req.params.userId);
-    if (!user) return res.status(404).json({ message: "User not found" });
 
-    user.status = "rejected";
-    await user.save();
+router.post(
+  "/reject/:userId",
+  authMiddleware,
+  adminMiddleware,
+  async (req, res) => {
+    try {
+      const user = await User.findById(req.params.userId);
 
-    res.status(200).json({ message: "User rejected." });
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
 
-    await transporter.sendMail({
-      from: `"UYBFC App" <${process.env.EMAIL_USER}>`,
-      to: user.email,
-      subject: "UYBFC Signup Update",
-      html: `
-        <div style="font-family: sans-serif; max-width: 480px; margin: auto;">
-          <h2 style="color: #3b82f6;">Hi ${user.name},</h2>
-          <p>Unfortunately your signup request has been <strong>rejected</strong>.</p>
-          <p>If you think this is a mistake, please contact the admin directly.</p>
-        </div>
-      `,
-    });
+      user.status = "rejected";
+      await user.save();
 
-  } catch (err) {
-    console.error("REJECT ERROR:", err);
-    return res
-      .status(500)
-      .json({ message: "Rejection failed", error: err.message });
+      // Respond immediately — don't block on email
+      res.status(200).json({
+        message: "User rejected.",
+      });
+
+      // Send rejection email asynchronously
+      transporter
+        .sendMail({
+          from: `"UYBFC App" <${process.env.EMAIL_USER}>`,
+          to: user.email,
+          subject: "UYBFC Signup Update",
+          html: `
+            <div style="font-family: sans-serif; max-width: 480px; margin: auto;">
+              <h2 style="color: #3b82f6;">Hi ${user.name},</h2>
+              <p>Unfortunately your signup request has been <strong>rejected</strong>.</p>
+              <p>If you think this is a mistake, please contact the admin directly.</p>
+            </div>
+          `,
+        })
+        .catch((err) => console.error("REJECT EMAIL ERROR:", err));
+
+    } catch (err) {
+      console.error("REJECT ERROR:", err);
+
+      return res.status(500).json({
+        message: "Rejection failed",
+        error: err.message,
+      });
+    }
   }
-});
+);
+
+
 
 // ─────────────────────────────────────────────
 // FORGOT PASSWORD — Step 1: Send reset code
@@ -364,29 +402,64 @@ router.post("/reset-password", async (req, res) => {
 
 
 // GET /login-history - Admin only
-router.get("/login-history", authMiddleware, async (req, res) => {
+router.get(
+  "/login-history",
+  authMiddleware,
+  adminMiddleware,
+  async (req, res) => {
+    try {
+      if (req.user.role !== "admin") {
+        return res.status(403).json({
+          message: "Access denied. Admins only.",
+        });
+      }
+
+      const logs = await LoginHistory.find()
+        .sort({ loginAt: -1 })
+        .limit(500)
+        .lean();
+
+      return res.json(logs);
+    } catch (err) {
+      console.error("LOGIN HISTORY FETCH ERROR:", err);
+
+      return res.status(500).json({
+        message: "Unable to retrieve login history",
+      });
+    }
+  },
+);
+
+
+
+// VERIFY CURRENT USER — used to protect frontend routes
+router.get("/me", authMiddleware, async (req, res) => {
   try {
-    if (req.user.role !== "admin") {
-      return res.status(403).json({
-        message: "Access denied. Admins only.",
+    const user = await User.findById(req.user.id)
+      .select("_id name role status");
+
+    if (!user) {
+      return res.status(401).json({
+        message: "User account not found",
       });
     }
 
-    const logs = await LoginHistory.find()
-      .sort({ loginAt: -1 })
-      .limit(500)
-      .lean();
-
-    return res.json(logs);
+    return res.status(200).json({
+      id: user._id,
+      name: user.name,
+      role: user.role,
+      status: user.status,
+    });
 
   } catch (err) {
-    console.error("LOGIN HISTORY FETCH ERROR:", err);
+    console.error("USER VERIFICATION ERROR:", err);
 
     return res.status(500).json({
-      message: "Unable to retrieve login history",
+      message: "Unable to verify user",
     });
   }
 });
+
 
 
 module.exports = router;
